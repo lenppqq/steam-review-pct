@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.7
-// @description  在 Steam 搜索页、标签/分类页、商品页的评价旁显示具体好评百分比，使用浅绿-浅黄-浅红高亮渐变色；≥90% 动态渐变绿+绿框，≥95% 更亮的动态渐变绿+快速流动彩虹外框。
+// @version      1.8
+// @description  显示 Steam 好评率。光晕从百分比向整条搜索结果、游戏卡片或商品页评测行扩散，90% 起为绿色，95% 起为彩虹色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -17,8 +17,10 @@
 (function() {
     'use strict';
 
-    // 搜索页父级宽度：加了边框后数字会变宽，60px 放 "100%" + 图标会挤，这里略微放宽
+    // 搜索页为带边框的 100% 和评价图标留出空间
     const PARENT_WIDTH = '70px';
+
+    const ITEM_SELECTOR = '.search_result_row, .LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer, .user_reviews_summary_row';
 
     // 特效阈值
     const TIER1 = 90; // 动态渐变绿 + 绿色外框
@@ -31,13 +33,14 @@
         if (document.getElementById('pct-fx-style')) return;
         const style = document.createElement('style');
         style.id = 'pct-fx-style';
+        const item = `:is(${ITEM_SELECTOR})`;
         style.textContent = `
             /* 文字渐变流动：背景宽 200%，位移 200% 正好一个周期，可无缝循环 */
             @keyframes pctShift {
                 from { background-position: 0% 50%; }
                 to   { background-position: 200% 50%; }
             }
-            /* 彩虹外框流动：渐变首尾同色，平铺 200px，位移 200px 无缝循环 */
+            /* 数字彩虹外框每次平移一个周期 */
             @keyframes pctRainbow {
                 from { background-position: 0 0; }
                 to   { background-position: 200px 0; }
@@ -45,6 +48,8 @@
 
             .pct-fx {
                 position: relative;
+                z-index: 2;
+                text-shadow: none;
                 display: inline-block;
                 line-height: 14px;
                 border-radius: 3px;
@@ -70,7 +75,90 @@
                 background-image: linear-gradient(90deg, #00ff6a, #f0fff0, #7dff2a, #00ff6a);
                 animation: pctShift 1.5s linear infinite;
             }
-            /* 彩虹外框：用 mask 挖空中间，只留边框，内部保持透明 */
+
+            /* 窄屏搜索结果的评测列默认只有 24px，给百分比和平台图标留出间距 */
+            @media (max-width: 750px) {
+                html.responsive .responsive_search_name_combined:has(.pct-badge) {
+                    grid-template-columns: ${PARENT_WIDTH} auto auto auto;
+                }
+            }
+            @media (max-width: 360px) {
+                html.responsive .search_result_row:has(.pct-badge) .search_capsule img {
+                    min-height: 0;
+                    height: 10vw;
+                }
+            }
+            /* Steam 窄屏卡片会隐藏评测栏，在平台图标行右侧保留百分比 */
+            @media (max-width: 620px) {
+                .StoreSaleWidgetOuterContainer div:has(> a.ReviewScore .pct-badge) {
+                    display: block !important;
+                    position: absolute;
+                    z-index: 2;
+                    grid-area: platform;
+                    place-self: center end;
+                }
+                .StoreSaleWidgetOuterContainer a.ReviewScore .pct-badge ~ * {
+                    display: none !important;
+                }
+            }
+
+            /* 光源固定在百分比中心。底光常亮，第二层光波从中心向外扩散。 */
+            @property --pct-wave {
+                syntax: '<percentage>';
+                inherits: false;
+                initial-value: 0%;
+            }
+            @keyframes pctRadiate {
+                0%   { --pct-wave: 0%; opacity: 0; }
+                20%  { opacity: 1; }
+                100% { --pct-wave: 100%; opacity: 0; }
+            }
+            ${item}:has(.pct-fx) {
+                position: relative;
+                isolation: isolate;
+                --pct-halo: #67ffac55, #19ef8938 13%, #00d8831c 44%, transparent 100%;
+                --pct-light: #53ffac3d;
+                --pct-speed: 4s;
+            }
+            ${item}:has(.pct-tier2) {
+                --pct-halo: #b4ff935c, #00ffc947 10%, #00c8ff36 25%, #9254ff33 43%, #ff428f24 62%, #ffb32f12 80%, transparent 100%;
+                --pct-light: #aceaff50;
+                --pct-speed: 3s;
+            }
+            ${item}:has(.pct-fx)::before,
+            ${item}:has(.pct-fx)::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border-radius: inherit;
+                pointer-events: none;
+                mix-blend-mode: screen;
+                --pct-field: ellipse 75% var(--pct-height, 85%) at var(--pct-origin, 50% 50%);
+            }
+            .search_result_row { --pct-height: 110px; }
+            .user_reviews_summary_row { --pct-height: 48px; }
+            /* 卡片内有独立的不透明底色，光效需要覆盖这些背景层 */
+            :is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer):has(.pct-fx)::before,
+            :is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer):has(.pct-fx)::after {
+                z-index: 1;
+            }
+            .search_result_row:has(.pct-fx) .search_released,
+            .user_reviews_summary_row:has(.pct-fx) :is(.column, .responsive_reviewdesc_short) {
+                color: #c1d5e3;
+                text-shadow: 0 1px 2px #000b;
+            }
+            ${item}:has(.pct-fx)::before {
+                background: radial-gradient(var(--pct-field), var(--pct-halo));
+            }
+            ${item}:has(.pct-fx)::after {
+                background: radial-gradient(var(--pct-field),
+                    transparent calc(var(--pct-wave) - 22%),
+                    var(--pct-light) var(--pct-wave),
+                    transparent calc(var(--pct-wave) + 8%));
+                animation: pctRadiate var(--pct-speed) linear infinite;
+            }
+
+            /* 百分比的彩虹外框 */
             .pct-tier2::before {
                 content: '';
                 position: absolute;
@@ -85,6 +173,14 @@
                 -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
                 -webkit-mask-composite: xor;
                 mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+            }
+            @media (prefers-reduced-motion: reduce) {
+                .pct-badge.pct-fx, .pct-tier2::before {
+                    animation: none;
+                }
+                ${item}:has(.pct-fx)::after {
+                    content: none;
+                }
             }
         `;
         (document.head || document.documentElement).appendChild(style);
@@ -158,6 +254,33 @@
         return pctSpan;
     }
 
+    // 同时跟踪列表项和数字的尺寸。用相对坐标定位光源，滚动时无需逐帧测量。
+    const glowObserver = new ResizeObserver(entries => {
+        const items = new Set(entries.map(({ target }) => target.closest(ITEM_SELECTOR)));
+        const positions = [];
+        for (const item of items) {
+            const badge = item?.querySelector('.pct-badge.pct-fx');
+            if (!badge) continue;
+            const box = item.getBoundingClientRect();
+            const digit = badge.getBoundingClientRect();
+            if (!box.width || !box.height || !digit.width) continue;
+            const x = (digit.left + digit.width / 2 - box.left) / box.width;
+            const y = (digit.top + digit.height / 2 - box.top) / box.height;
+            positions.push([item, `${x * 100}% ${y * 100}%`]);
+        }
+        for (const [item, origin] of positions) {
+            item.style.setProperty('--pct-origin', origin);
+        }
+    });
+
+    function trackGlow(badge) {
+        if (!badge.classList.contains('pct-fx')) return;
+        const item = badge.closest(ITEM_SELECTOR);
+        if (!item) return;
+        glowObserver.observe(item);
+        glowObserver.observe(badge);
+    }
+
     // ---------- 搜索页：评价图标的 tooltip 里自带百分比 ----------
     function handleSearchPage() {
         const reviews = document.querySelectorAll('.search_review_summary:not([data-pct-shown])');
@@ -181,22 +304,32 @@
                 el.style.flexShrink = '0';
 
                 parent.insertBefore(pctSpan, el);
+                trackGlow(pctSpan);
             }
         });
     }
 
-    // ---------- 商品页：「最近评测」「全部评测」行的 tooltip 里自带百分比 ----------
+    // ---------- 商品页：桌面版从提示中读取，移动版直接高亮已有的百分比 ----------
     function handleAppPage() {
-        const rows = document.querySelectorAll('.user_reviews_summary_row[data-tooltip-html]:not([data-pct-shown])');
+        const rows = document.querySelectorAll('.user_reviews_summary_row:not([data-pct-shown])');
 
         rows.forEach(row => {
-            row.setAttribute('data-pct-shown', 'true');
-
-            const match = row.getAttribute('data-tooltip-html').match(/(\d{1,3})%/);
+            const short = row.querySelector('.responsive_reviewdesc_short');
+            const text = short && [...short.childNodes].find(n => n.nodeType === Node.TEXT_NODE && /\d\s*%/.test(n.data));
+            const match = (text?.data || row.getAttribute('data-tooltip-html'))?.match(/(\d{1,3})\s*%/);
             const summary = row.querySelector('.game_review_summary');
             if (!match || !summary) return;
 
-            summary.parentElement.insertBefore(createPctSpan(parseInt(match[1], 10), '6px'), summary);
+            row.setAttribute('data-pct-shown', 'true');
+            const badge = createPctSpan(parseInt(match[1], 10), text ? '0' : '6px');
+            if (text) {
+                const percent = text.splitText(match.index);
+                percent.splitText(match[0].length);
+                percent.replaceWith(badge);
+            } else {
+                summary.before(badge);
+            }
+            trackGlow(badge);
         });
     }
 
@@ -252,13 +385,14 @@
         document.querySelectorAll('a.ReviewScore').forEach(a => {
             const m = a.href.match(/\/app\/(\d+)/);
             const inner = a.firstElementChild;
-            if (!m || !inner) return;
-            const appid = parseInt(m[1], 10);
+            if (!inner) return;
 
             // React 可能复用元素换成别的游戏，所以按 appid 判断是否已处理
             const existing = inner.querySelector(':scope > .pct-badge');
-            if (existing && existing.dataset.appid === String(appid)) return;
+            if (existing && existing.dataset.appid === m?.[1]) return;
             if (existing) existing.remove();
+            if (!m) return;
+            const appid = parseInt(m[1], 10);
 
             if (!reviewCache.has(appid)) {
                 queueFetch(appid);
@@ -279,6 +413,7 @@
             pctSpan.dataset.appid = String(appid);
             pctSpan.style.alignSelf = 'center';
             inner.insertBefore(pctSpan, inner.firstChild);
+            trackGlow(pctSpan);
         });
     }
 
@@ -299,6 +434,7 @@
     });
 
     const targetNode = document.getElementById('search_results') || document.body;
-    observer.observe(targetNode, { childList: true, subtree: true });
+    // React 复用卡片时可能只替换评测链接，及时清掉上一个游戏的高亮。
+    observer.observe(targetNode, { childList: true, subtree: true, attributeFilter: ['href'] });
 
 })();
