@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.8
-// @description  显示 Steam 好评率。光晕从百分比向整条搜索结果、游戏卡片或商品页评测行扩散，90% 起为绿色，95% 起为彩虹色。
+// @version      1.9
+// @description  显示 Steam 好评率。彩色波纹从百分比向外扩散，只在信息区文字下方显示，保留封面原色。90% 起为青绿色，95% 起为彩虹色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -20,7 +20,12 @@
     // 搜索页为带边框的 100% 和评价图标留出空间
     const PARENT_WIDTH = '70px';
 
-    const ITEM_SELECTOR = '.search_result_row, .LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer, .user_reviews_summary_row';
+    // 在信息区内绘制，封面是它的兄弟元素。卡片用评测链接定位信息区，避开 Steam 的动态类名。
+    const INFO_SELECTOR = [
+        '.search_result_row .responsive_search_name_combined',
+        '.user_reviews_summary_row',
+        ':is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer) div:has(> div > a.ReviewScore)'
+    ].join(', ');
 
     // 特效阈值
     const TIER1 = 90; // 动态渐变绿 + 绿色外框
@@ -33,7 +38,7 @@
         if (document.getElementById('pct-fx-style')) return;
         const style = document.createElement('style');
         style.id = 'pct-fx-style';
-        const item = `:is(${ITEM_SELECTOR})`;
+        const panel = `:is(${INFO_SELECTOR})`;
         style.textContent = `
             /* 文字渐变流动：背景宽 200%，位移 200% 正好一个周期，可无缝循环 */
             @keyframes pctShift {
@@ -102,60 +107,61 @@
                 }
             }
 
-            /* 光源固定在百分比中心。底光常亮，第二层光波从中心向外扩散。 */
+            /* 每个周期向外平移一组色带，首尾同色，衔接时不闪烁 */
             @property --pct-wave {
                 syntax: '<percentage>';
                 inherits: false;
                 initial-value: 0%;
             }
             @keyframes pctRadiate {
-                0%   { --pct-wave: 0%; opacity: 0; }
-                20%  { opacity: 1; }
-                100% { --pct-wave: 100%; opacity: 0; }
+                from { --pct-wave: 0%; }
+                to   { --pct-wave: 100%; }
             }
-            ${item}:has(.pct-fx) {
+
+            /* 负层级在面板背景之上、所有文字和图片之下。渐变随距离衰减。 */
+            ${panel}:has(.pct-fx) {
                 position: relative;
                 isolation: isolate;
-                --pct-halo: #67ffac55, #19ef8938 13%, #00d8831c 44%, transparent 100%;
-                --pct-light: #53ffac3d;
-                --pct-speed: 4s;
             }
-            ${item}:has(.pct-tier2) {
-                --pct-halo: #b4ff935c, #00ffc947 10%, #00c8ff36 25%, #9254ff33 43%, #ff428f24 62%, #ffb32f12 80%, transparent 100%;
-                --pct-light: #aceaff50;
-                --pct-speed: 3s;
-            }
-            ${item}:has(.pct-fx)::before,
-            ${item}:has(.pct-fx)::after {
+            .responsive_search_name_combined { --pct-height: 135%; }
+            .user_reviews_summary_row { --pct-height: 210%; }
+            ${panel}:has(.pct-fx)::after {
                 content: '';
                 position: absolute;
                 inset: 0;
-                border-radius: inherit;
+                z-index: -1;
                 pointer-events: none;
-                mix-blend-mode: screen;
-                --pct-field: ellipse 75% var(--pct-height, 85%) at var(--pct-origin, 50% 50%);
+                border-radius: inherit;
+                --pct-field: ellipse 90% var(--pct-height, 95%) at var(--pct-origin, 50% 50%);
+                --pct-fade: radial-gradient(var(--pct-field), #0009, #000 18%, #000a 54%, transparent 100%);
+                -webkit-mask-image: var(--pct-fade);
+                mask-image: var(--pct-fade);
+                background: repeating-radial-gradient(var(--pct-field),
+                    #26ff9152 var(--pct-wave),
+                    #00dbc33d calc(var(--pct-wave) + 12%),
+                    #119fff2e calc(var(--pct-wave) + 32%),
+                    #1072a90d calc(var(--pct-wave) + 55%),
+                    #12da8d26 calc(var(--pct-wave) + 82%),
+                    #26ff9152 calc(var(--pct-wave) + 100%));
+                animation: pctRadiate 4s linear infinite;
             }
-            .search_result_row { --pct-height: 110px; }
-            .user_reviews_summary_row { --pct-height: 48px; }
-            /* 卡片内有独立的不透明底色，光效需要覆盖这些背景层 */
-            :is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer):has(.pct-fx)::before,
-            :is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer):has(.pct-fx)::after {
-                z-index: 1;
+            ${panel}:has(.pct-tier2)::after {
+                background: repeating-radial-gradient(var(--pct-field),
+                    #32ffc159 var(--pct-wave),
+                    #00cbff47 calc(var(--pct-wave) + 14%),
+                    #5574ff40 calc(var(--pct-wave) + 30%),
+                    #ad50ff54 calc(var(--pct-wave) + 46%),
+                    #ff387e40 calc(var(--pct-wave) + 62%),
+                    #ffb12e30 calc(var(--pct-wave) + 78%),
+                    #32ffc159 calc(var(--pct-wave) + 100%));
+                animation-duration: 3s;
             }
+            /* 在有波纹的区域提亮日期和评测数，保持小字清晰 */
+            a.ReviewScore .pct-fx ~ [aria-label] + [aria-label],
             .search_result_row:has(.pct-fx) .search_released,
             .user_reviews_summary_row:has(.pct-fx) :is(.column, .responsive_reviewdesc_short) {
                 color: #c1d5e3;
                 text-shadow: 0 1px 2px #000b;
-            }
-            ${item}:has(.pct-fx)::before {
-                background: radial-gradient(var(--pct-field), var(--pct-halo));
-            }
-            ${item}:has(.pct-fx)::after {
-                background: radial-gradient(var(--pct-field),
-                    transparent calc(var(--pct-wave) - 22%),
-                    var(--pct-light) var(--pct-wave),
-                    transparent calc(var(--pct-wave) + 8%));
-                animation: pctRadiate var(--pct-speed) linear infinite;
             }
 
             /* 百分比的彩虹外框 */
@@ -175,11 +181,8 @@
                 mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
             }
             @media (prefers-reduced-motion: reduce) {
-                .pct-badge.pct-fx, .pct-tier2::before {
+                .pct-badge.pct-fx, .pct-tier2::before, ${panel}:has(.pct-fx)::after {
                     animation: none;
-                }
-                ${item}:has(.pct-fx)::after {
-                    content: none;
                 }
             }
         `;
@@ -254,9 +257,9 @@
         return pctSpan;
     }
 
-    // 同时跟踪列表项和数字的尺寸。用相对坐标定位光源，滚动时无需逐帧测量。
+    // 同时跟踪信息区和数字的尺寸。用相对坐标定位光源，滚动时无需逐帧测量。
     const glowObserver = new ResizeObserver(entries => {
-        const items = new Set(entries.map(({ target }) => target.closest(ITEM_SELECTOR)));
+        const items = new Set(entries.map(({ target }) => target.closest(INFO_SELECTOR)));
         const positions = [];
         for (const item of items) {
             const badge = item?.querySelector('.pct-badge.pct-fx');
@@ -275,7 +278,7 @@
 
     function trackGlow(badge) {
         if (!badge.classList.contains('pct-fx')) return;
-        const item = badge.closest(ITEM_SELECTOR);
+        const item = badge.closest(INFO_SELECTOR);
         if (!item) return;
         glowObserver.observe(item);
         glowObserver.observe(badge);
