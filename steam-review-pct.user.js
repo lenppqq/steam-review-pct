@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9
+// @version      1.9.1
 // @description  显示 Steam 好评率。彩色波纹从百分比向外扩散，只在信息区文字下方显示，保留封面原色。90% 起为青绿色，95% 起为彩虹色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
@@ -133,34 +133,37 @@
                 pointer-events: none;
                 border-radius: inherit;
                 --pct-field: ellipse 90% var(--pct-height, 95%) at var(--pct-origin, 50% 50%);
-                --pct-fade: radial-gradient(var(--pct-field), #0009, #000 18%, #000a 54%, transparent 100%);
+                --pct-fade: radial-gradient(var(--pct-field), #0009, #000 16%, #000d 54%, transparent 100%);
                 -webkit-mask-image: var(--pct-fade);
                 mask-image: var(--pct-fade);
                 background: repeating-radial-gradient(var(--pct-field),
-                    #26ff9152 var(--pct-wave),
-                    #00dbc33d calc(var(--pct-wave) + 12%),
-                    #119fff2e calc(var(--pct-wave) + 32%),
-                    #1072a90d calc(var(--pct-wave) + 55%),
-                    #12da8d26 calc(var(--pct-wave) + 82%),
-                    #26ff9152 calc(var(--pct-wave) + 100%));
+                    #00f97669 var(--pct-wave),
+                    #00f4c45e calc(var(--pct-wave) + 9%),
+                    #00cfff60 calc(var(--pct-wave) + 20%),
+                    #007bff53 calc(var(--pct-wave) + 32%),
+                    #0843a008 calc(var(--pct-wave) + 55%),
+                    #00d08029 calc(var(--pct-wave) + 82%),
+                    #00f97669 calc(var(--pct-wave) + 100%));
                 animation: pctRadiate 4s linear infinite;
             }
             ${panel}:has(.pct-tier2)::after {
                 background: repeating-radial-gradient(var(--pct-field),
-                    #32ffc159 var(--pct-wave),
-                    #00cbff47 calc(var(--pct-wave) + 14%),
-                    #5574ff40 calc(var(--pct-wave) + 30%),
-                    #ad50ff54 calc(var(--pct-wave) + 46%),
-                    #ff387e40 calc(var(--pct-wave) + 62%),
-                    #ffb12e30 calc(var(--pct-wave) + 78%),
-                    #32ffc159 calc(var(--pct-wave) + 100%));
+                    #00fda569 var(--pct-wave),
+                    #00cfff77 calc(var(--pct-wave) + 14%),
+                    #234bff86 calc(var(--pct-wave) + 30%),
+                    #a51aff92 calc(var(--pct-wave) + 45%),
+                    #ff05847c calc(var(--pct-wave) + 59%),
+                    #ff692864 calc(var(--pct-wave) + 72%),
+                    #ffc40042 calc(var(--pct-wave) + 80%),
+                    #00d5801c calc(var(--pct-wave) + 91%),
+                    #00fda569 calc(var(--pct-wave) + 100%));
                 animation-duration: 3s;
             }
-            /* 在有波纹的区域提亮日期和评测数，保持小字清晰 */
+            /* 波峰经过时，标题、日期和评测数仍与背景保持对比 */
             a.ReviewScore .pct-fx ~ [aria-label] + [aria-label],
-            .search_result_row:has(.pct-fx) .search_released,
+            .search_result_row:has(.pct-fx) :is(.title, .search_released),
             .user_reviews_summary_row:has(.pct-fx) :is(.column, .responsive_reviewdesc_short) {
-                color: #c1d5e3;
+                color: #f2faff;
                 text-shadow: 0 1px 2px #000b;
             }
 
