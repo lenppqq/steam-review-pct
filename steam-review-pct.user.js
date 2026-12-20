@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9.2
-// @description  显示 Steam 好评率。彩色波纹从百分比向外扩散，只在信息区文字下方显示，保留封面原色。90% 起为青绿色，95% 起为双层彩虹波纹和星光。
+// @version      1.9.3
+// @description  显示 Steam 好评率。彩色波纹从百分比向外扩散，只在信息区文字下方显示，保留封面原色。90% 起为青绿色，95% 起为流动的彩虹光带。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    // 搜索页为带边框的 100% 和评价图标留出空间
+    // 搜索页为 100% 标记和评价图标留出空间
     const PARENT_WIDTH = '70px';
 
     // 在信息区内绘制，封面是它的兄弟元素。卡片用评测链接定位信息区，避开 Steam 的动态类名。
@@ -29,7 +29,7 @@
 
     // 特效阈值
     const TIER1 = 90; // 动态渐变绿 + 绿色外框
-    const TIER2 = 95; // 更明显的动态渐变绿 + 彩虹外框
+    const TIER2 = 95; // 浅底深色数字 + 彩虹光带
 
     /**
      * 注入特效所需的 CSS（动画只能用样式表写，不能用内联 style）
@@ -39,20 +39,36 @@
         const style = document.createElement('style');
         style.id = 'pct-fx-style';
         const panel = `:is(${INFO_SELECTOR})`;
+        // 两条曲线只定义光带的轮廓，颜色和扩散动画由下方 CSS 控制。
+        const ribbon = encodeURIComponent(`
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 100" preserveAspectRatio="none">
+                <defs>
+                    <linearGradient id="edge" x1="0" x2="800" gradientUnits="userSpaceOnUse">
+                        <stop stop-color="white" stop-opacity=".08"/>
+                        <stop offset=".2" stop-color="white"/>
+                        <stop offset=".8" stop-color="white"/>
+                        <stop offset="1" stop-color="white" stop-opacity=".19"/>
+                    </linearGradient>
+                    <filter id="soft" x="-25%" y="-100%" width="150%" height="300%">
+                        <feGaussianBlur stdDeviation="12"/>
+                    </filter>
+                    <path id="flow" d="M-40 95 C135 99 216 34 374 43 S590 141 845 15"/>
+                    <path id="fold" d="M-40 77 C147 125 221 6 374 43 S636 68 845 41"/>
+                </defs>
+                <g fill="none" stroke="url(#edge)">
+                    <g filter="url(#soft)">
+                        <use href="#flow" stroke-width="27" opacity=".81"/>
+                        <use href="#fold" stroke-width="24" opacity=".61"/>
+                    </g>
+                    <use href="#flow" stroke-width="1.3" opacity=".38"/>
+                    <use href="#fold" stroke-width="1" opacity=".48"/>
+                </g>
+            </svg>`);
         style.textContent = `
             /* 文字渐变流动：背景宽 200%，位移 200% 正好一个周期，可无缝循环 */
             @keyframes pctShift {
                 from { background-position: 0% 50%; }
                 to   { background-position: 200% 50%; }
-            }
-            /* 虹彩沿数字边框旋转 */
-            @property --pct-angle {
-                syntax: '<angle>';
-                inherits: false;
-                initial-value: 0deg;
-            }
-            @keyframes pctRainbow {
-                to { --pct-angle: 360deg; }
             }
 
             .pct-fx {
@@ -61,16 +77,16 @@
                 text-shadow: none;
                 display: inline-block;
                 line-height: 14px;
+            }
+
+            /* ≥90%：动态渐变绿 + 绿框 */
+            .pct-tier1 {
                 border-radius: 3px;
                 background-size: 200% 100%;
                 -webkit-background-clip: text;
                 background-clip: text;
                 color: transparent;
                 -webkit-text-fill-color: transparent;
-            }
-
-            /* ≥90%：动态渐变绿 + 绿框 */
-            .pct-tier1 {
                 padding: 0 3px;
                 border: 1px solid rgba(100, 255, 100, 0.75);
                 box-shadow: 0 0 3px rgba(100, 255, 100, 0.45);
@@ -78,15 +94,13 @@
                 animation: pctShift 3s linear infinite;
             }
 
-            /* 深色底衬让数字始终清晰，光晕不占用布局空间 */
+            /* 95% 起让数字保持静止，深色字和浅色底在光带经过时也能看清 */
             .pct-tier2 {
-                padding: 1px 4px;
-                background-image: linear-gradient(90deg, #49ffad, #fff, #caff43, #49ffad),
-                    linear-gradient(#0b1634, #091022);
-                -webkit-background-clip: text, padding-box;
-                background-clip: text, padding-box;
-                box-shadow: 0 0 4px #53fff5aa, 0 0 10px #ba29ff99;
-                animation: pctShift 1s linear infinite;
+                font-variant-numeric: tabular-nums;
+                padding: 1px 5px;
+                border-radius: 4px;
+                color: #0a2035;
+                background: linear-gradient(115deg, #acfff0, #e2efff 48%, #e0d6ff);
             }
 
             /* 窄屏搜索结果的评测列默认只有 24px，给百分比和平台图标留出间距 */
@@ -154,55 +168,26 @@
                     #00f97669 calc(var(--pct-wave) + 100%));
                 animation: pctRadiate 4s linear infinite;
             }
-            /* 95% 起，彩虹和星光共用波源与周期。每轮两道亮弧分别跟随蓝、紫色带。 */
-            ${panel}:has(.pct-tier2)::after,
-            ${panel}:has(.pct-tier2)::before {
-                --pct-field: ellipse 76% var(--pct-height, 95%) at var(--pct-origin, 50% 50%);
-                animation: pctRadiate 1.5s linear infinite;
-            }
+            /* 颜色从数字的位置向外流动，光带在封面与信息区的交界处淡出 */
             ${panel}:has(.pct-tier2)::after {
-                z-index: -2;
-                --pct-fade: radial-gradient(ellipse 106% var(--pct-height, 95%) at var(--pct-origin, 50% 50%),
-                    #000a, #000 14%, #000e 62%, transparent 100%);
-                background:
-                    repeating-radial-gradient(var(--pct-field),
-                        transparent var(--pct-wave),
-                        #57cfff1a calc(var(--pct-wave) + 20%),
-                        #c7faff4a calc(var(--pct-wave) + 23%),
-                        transparent calc(var(--pct-wave) + 24%),
-                        transparent calc(var(--pct-wave) + 50%)),
-                    repeating-radial-gradient(var(--pct-field),
-                        #00ff996b var(--pct-wave),
-                        #00bfff80 calc(var(--pct-wave) + 9%),
-                        #0040ffbc calc(var(--pct-wave) + 23%),
-                        #6100ffd4 calc(var(--pct-wave) + 34%),
-                        #fa00e99e calc(var(--pct-wave) + 46%),
-                        #ff0056a6 calc(var(--pct-wave) + 55%),
-                        #ff870075 calc(var(--pct-wave) + 63%),
-                        #ff106a80 calc(var(--pct-wave) + 68%),
-                        #7900ffad calc(var(--pct-wave) + 73%),
-                        #00167233 calc(var(--pct-wave) + 82%),
-                        #00ff996b calc(var(--pct-wave) + 100%));
+                --pct-field: ellipse 76% 225% at var(--pct-origin, 50% 50%);
+                --pct-fade: url("data:image/svg+xml,${ribbon}"),
+                    radial-gradient(ellipse 70% 140% at var(--pct-origin, 50% 50%), #0005, transparent);
+                -webkit-mask-size: 100% 100%;
+                mask-size: 100% 100%;
+                background: repeating-radial-gradient(var(--pct-field),
+                    #00ffbd99 var(--pct-wave),
+                    #00ceffa8 calc(var(--pct-wave) + 12%),
+                    #3056fff2 calc(var(--pct-wave) + 26%),
+                    #933affeb calc(var(--pct-wave) + 40%),
+                    #ff249ec6 calc(var(--pct-wave) + 53%),
+                    #ff505baf calc(var(--pct-wave) + 65%),
+                    #ffb9369c calc(var(--pct-wave) + 76%),
+                    #5bffac83 calc(var(--pct-wave) + 89%),
+                    #00ffbd99 calc(var(--pct-wave) + 100%));
+                animation-duration: 2s;
             }
-            /* 只在波峰经过时点亮星芒，所有光效都位于文字下方 */
-            ${panel}:has(.pct-tier2)::before {
-                content: '';
-                position: absolute;
-                inset: 0;
-                z-index: -1;
-                border-radius: inherit;
-                pointer-events: none;
-                background:
-                    radial-gradient(ellipse 6px 1px, #fff, transparent) 0 0 / 137px 51px,
-                    radial-gradient(ellipse 1px 6px, #fff, transparent) 0 0 / 137px 51px,
-                    radial-gradient(circle 2px, #bdffff, transparent) 9px 15px / 71px 39px,
-                    radial-gradient(circle 1.3px, #fff, transparent) 0 0 / 47px 27px;
-                --pct-spark: repeating-radial-gradient(var(--pct-field),
-                    transparent var(--pct-wave), #000b calc(var(--pct-wave) + 23%),
-                    transparent calc(var(--pct-wave) + 40%), transparent calc(var(--pct-wave) + 50%));
-                -webkit-mask-image: var(--pct-spark);
-                mask-image: var(--pct-spark);
-            }
+
             /* 波峰经过时，标题、日期和评测数仍与背景保持对比 */
             a.ReviewScore .pct-fx ~ [aria-label] + [aria-label],
             .search_result_row:has(.pct-fx) :is(.title, .search_released),
@@ -212,33 +197,15 @@
             }
             ${panel}:has(.pct-tier2) :is(.title, .search_released, .discount_prices, .column,
                 .responsive_reviewdesc_short, a.ReviewScore, a.ReviewScore [aria-label], .StoreSaleWidgetTitle) {
-                text-shadow: 0 0 2px #051324, 0 1px 2px #000, 0 0 4px #000b;
+                text-shadow: 0 0 2px #051324, 0 1px 2px #000;
             }
             ${panel}:has(.pct-tier2) :is(.discount_original_price, .game_review_summary.positive) {
                 color: #cff4ff;
             }
 
-            /* 百分比的彩虹外框 */
-            .pct-tier2::before {
-                content: '';
-                position: absolute;
-                inset: 0;
-                padding: 1.5px;
-                border-radius: inherit;
-                pointer-events: none;
-                background: conic-gradient(from var(--pct-angle), #fff, #00fff2, #5865ff, #ff19ff,
-                    #fff, #ff4141, #ffdc00, #4dff75, #fff);
-                animation: pctRainbow 1s linear infinite;
-                -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-                -webkit-mask-composite: xor;
-                mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-            }
             @media (prefers-reduced-motion: reduce) {
-                .pct-badge.pct-fx, .pct-tier2::before, ${panel}:has(.pct-fx)::after {
+                .pct-badge.pct-fx, ${panel}:has(.pct-fx)::after {
                     animation: none;
-                }
-                ${panel}:has(.pct-tier2)::before {
-                    content: none;
                 }
             }
         `;
@@ -337,7 +304,8 @@
         const item = badge.closest(INFO_SELECTOR);
         if (!item) return;
         glowObserver.observe(item);
-        glowObserver.observe(badge);
+        // 两档数字的内边距不同，即使文字等宽，也要按整个标记的中心定位。
+        glowObserver.observe(badge, { box: 'border-box' });
     }
 
     // ---------- 搜索页：评价图标的 tooltip 里自带百分比 ----------
