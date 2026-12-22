@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9.3
-// @description  显示 Steam 好评率。彩色波纹从百分比向外扩散，只在信息区文字下方显示，保留封面原色。90% 起为青绿色，95% 起为流动的彩虹光带。
+// @version      1.9.4
+// @description  显示 Steam 好评率。90% 起显示青绿色波纹，95% 起显示彩虹光带和评测行扫光。动效位于文字下方，保留封面原色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -170,6 +170,7 @@
             }
             /* 颜色从数字的位置向外流动，光带在封面与信息区的交界处淡出 */
             ${panel}:has(.pct-tier2)::after {
+                z-index: -2;
                 --pct-field: ellipse 76% 225% at var(--pct-origin, 50% 50%);
                 --pct-fade: url("data:image/svg+xml,${ribbon}"),
                     radial-gradient(ellipse 70% 140% at var(--pct-origin, 50% 50%), #0005, transparent);
@@ -186,6 +187,34 @@
                     #5bffac83 calc(var(--pct-wave) + 89%),
                     #00ffbd99 calc(var(--pct-wave) + 100%));
                 animation-duration: 2s;
+            }
+
+            /* 扫光在彩虹和文字之间，横向移动一个完整的背景周期。 */
+            @keyframes pctSheen {
+                from { background-position: 100% 50%; }
+                to   { background-position: -100% 50%; }
+            }
+            ${panel}:has(.pct-tier2)::before {
+                content: '';
+                position: absolute;
+                inset: var(--pct-row-inset, 50%);
+                z-index: -1;
+                pointer-events: none;
+                border-radius: 4px;
+                --pct-edge: linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent);
+                -webkit-mask-image: var(--pct-edge);
+                mask-image: var(--pct-edge);
+                background:
+                    radial-gradient(ellipse 20% 2px at 47% 0%, #a1ffffbd, transparent),
+                    radial-gradient(ellipse 20% 3px at 45% 100%, #e9fffccc, transparent),
+                    linear-gradient(110deg, transparent 25%, #0598f533 37%, #23ffd54d 44%,
+                        #ccffff69 47%, #dcf5ff22 50%, #9b61ff5c 56%, transparent 66%),
+                    linear-gradient(#b6eeff33, #121c446e 7%, #0918397a 88%, #bbd7ff33);
+                background-size: 200% 100%;
+                animation: pctSheen 3s linear infinite;
+            }
+            .user_reviews_summary_row:has(.pct-tier2)::before {
+                opacity: .75;
             }
 
             /* 波峰经过时，标题、日期和评测数仍与背景保持对比 */
@@ -206,6 +235,9 @@
             @media (prefers-reduced-motion: reduce) {
                 .pct-badge.pct-fx, ${panel}:has(.pct-fx)::after {
                     animation: none;
+                }
+                ${panel}:has(.pct-tier2)::before {
+                    content: none;
                 }
             }
         `;
@@ -280,6 +312,22 @@
         return pctSpan;
     }
 
+    // 搜索页包含日期和评测图标，卡片包含换行的评语，商品页本身就是一行评测。
+    function reviewRowInset(item, box, badge) {
+        const row = badge.closest('.search_reviewscore, a.ReviewScore');
+        if (!row) return '0px';
+        const rect = row.getBoundingClientRect();
+        const date = item.querySelector('.search_released')?.getBoundingClientRect();
+        const left = date?.width ? Math.min(date.left, rect.left) : rect.left;
+        // 给两侧留出淡入淡出的空间，并将扫光限制在信息区内。
+        return [
+            rect.top - box.top - 2,
+            box.right - rect.right - 20,
+            box.bottom - rect.bottom - 2,
+            left - box.left - 20
+        ].map(n => Math.max(0, n) + 'px').join(' ');
+    }
+
     // 同时跟踪信息区和数字的尺寸。用相对坐标定位光源，滚动时无需逐帧测量。
     const glowObserver = new ResizeObserver(entries => {
         const items = new Set(entries.map(({ target }) => target.closest(INFO_SELECTOR)));
@@ -292,10 +340,12 @@
             if (!box.width || !box.height || !digit.width) continue;
             const x = (digit.left + digit.width / 2 - box.left) / box.width;
             const y = (digit.top + digit.height / 2 - box.top) / box.height;
-            positions.push([item, `${x * 100}% ${y * 100}%`]);
+            const inset = badge.classList.contains('pct-tier2') ? reviewRowInset(item, box, badge) : '';
+            positions.push([item, `${x * 100}% ${y * 100}%`, inset]);
         }
-        for (const [item, origin] of positions) {
+        for (const [item, origin, inset] of positions) {
             item.style.setProperty('--pct-origin', origin);
+            item.style.setProperty('--pct-row-inset', inset);
         }
     });
 
@@ -306,6 +356,8 @@
         glowObserver.observe(item);
         // 两档数字的内边距不同，即使文字等宽，也要按整个标记的中心定位。
         glowObserver.observe(badge, { box: 'border-box' });
+        const score = badge.closest('a.ReviewScore');
+        if (score && badge.classList.contains('pct-tier2')) glowObserver.observe(score);
     }
 
     // ---------- 搜索页：评价图标的 tooltip 里自带百分比 ----------
