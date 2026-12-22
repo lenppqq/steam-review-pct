@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9.4
-// @description  显示 Steam 好评率。90% 起显示青绿色波纹，95% 起显示彩虹光带和评测行扫光。动效位于文字下方，保留封面原色。
+// @version      1.9.5
+// @description  显示 Steam 好评率。90% 起显示青绿色波纹。95% 起，评分先亮起金光，虹色灯带随即向评测行两侧展开。动效位于文字下方，保留封面原色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -29,7 +29,7 @@
 
     // 特效阈值
     const TIER1 = 90; // 动态渐变绿 + 绿色外框
-    const TIER2 = 95; // 浅底深色数字 + 彩虹光带
+    const TIER2 = 95; // 金色点灯 + 彩虹光带
 
     /**
      * 注入特效所需的 CSS（动画只能用样式表写，不能用内联 style）
@@ -94,13 +94,26 @@
                 animation: pctShift 3s linear infinite;
             }
 
-            /* 95% 起让数字保持静止，深色字和浅色底在光带经过时也能看清 */
+            /* 底色横移一整张渐变图，首尾相接，数字保持稳定。 */
+            @keyframes pctLamp {
+                0%, 6% { background-position: 0% 50%; }
+                14%, 23% { background-position: 50% 50%; }
+                31%, 60% { background-position: 100% 50%; }
+                90%, 100% { background-position: 150% 50%; }
+            }
             .pct-tier2 {
                 font-variant-numeric: tabular-nums;
-                padding: 1px 5px;
+                padding: 0 4px;
+                border: 1px solid transparent;
                 border-radius: 4px;
-                color: #0a2035;
-                background: linear-gradient(115deg, #acfff0, #e2efff 48%, #e0d6ff);
+                color: #151730;
+                background:
+                    linear-gradient(110deg, #a0ffef 5%, #e5ebff 19%, #efdfff 31%,
+                        #ffc229 36%, #fffdda 50%, #ffc54b 64%, #ffb8ab 68%,
+                        #ffb3ee 73%, #bbd5ff 84%, #a0ffef 95%) padding-box,
+                    linear-gradient(135deg, #ffe3a7, #fff 22%, #de9243 46%, #ffffe6 74%, #ffc162) border-box;
+                background-size: 300% 100%, 100% 100%;
+                animation: pctLamp 3s ease-in-out infinite;
             }
 
             /* 窄屏搜索结果的评测列默认只有 24px，给百分比和平台图标留出间距 */
@@ -146,7 +159,11 @@
                 isolation: isolate;
             }
             .responsive_search_name_combined { --pct-height: 135%; }
-            .user_reviews_summary_row { --pct-height: 210%; }
+            .user_reviews_summary_row {
+                --pct-height: 210%;
+                /* 商品页几行紧挨，灯边缩到 1px，避开上下行文字。 */
+                --pct-led-height: 1px;
+            }
             ${panel}:has(.pct-fx)::after {
                 content: '';
                 position: absolute;
@@ -154,6 +171,7 @@
                 z-index: -1;
                 pointer-events: none;
                 border-radius: inherit;
+                --pct-wave: 0%;
                 --pct-field: ellipse 90% var(--pct-height, 95%) at var(--pct-origin, 50% 50%);
                 --pct-fade: radial-gradient(var(--pct-field), #0009, #000 16%, #000d 54%, transparent 100%);
                 -webkit-mask-image: var(--pct-fade);
@@ -168,31 +186,62 @@
                     #00f97669 calc(var(--pct-wave) + 100%));
                 animation: pctRadiate 4s linear infinite;
             }
-            /* 颜色从数字的位置向外流动，光带在封面与信息区的交界处淡出 */
+            /* 暖光聚到评分旁，短暂停顿后亮起放射线，随后渐隐。 */
+            @property --pct-light {
+                syntax: '<number>';
+                inherits: false;
+                initial-value: 0;
+            }
+            @keyframes pctImpact {
+                0%, 6%, 68%, 100% { --pct-light: 0; }
+                14%, 21% { --pct-light: .45; }
+                26% { --pct-light: 1; }
+                40% { --pct-light: .35; }
+            }
             ${panel}:has(.pct-tier2)::after {
                 z-index: -2;
-                --pct-field: ellipse 76% 225% at var(--pct-origin, 50% 50%);
+                --pct-light: 0;
+                --pct-source: var(--pct-origin, 50% 50%);
+                --pct-field: ellipse 76% 225% at var(--pct-source);
                 --pct-fade: url("data:image/svg+xml,${ribbon}"),
-                    radial-gradient(ellipse 70% 140% at var(--pct-origin, 50% 50%), #0005, transparent);
+                    radial-gradient(ellipse 70% 140% at var(--pct-source),
+                        rgb(0 0 0 / calc(.32 + .34 * var(--pct-light))), transparent);
                 -webkit-mask-size: 100% 100%;
                 mask-size: 100% 100%;
-                background: repeating-radial-gradient(var(--pct-field),
-                    #00ffbd99 var(--pct-wave),
-                    #00ceffa8 calc(var(--pct-wave) + 12%),
-                    #3056fff2 calc(var(--pct-wave) + 26%),
-                    #933affeb calc(var(--pct-wave) + 40%),
-                    #ff249ec6 calc(var(--pct-wave) + 53%),
-                    #ff505baf calc(var(--pct-wave) + 65%),
-                    #ffb9369c calc(var(--pct-wave) + 76%),
-                    #5bffac83 calc(var(--pct-wave) + 89%),
-                    #00ffbd99 calc(var(--pct-wave) + 100%));
-                animation-duration: 2s;
+                background:
+                    radial-gradient(ellipse 165px 2px at var(--pct-source),
+                        rgb(255 255 215 / var(--pct-light)), transparent),
+                    radial-gradient(ellipse 110px 42px at var(--pct-source),
+                        rgb(255 228 122 / var(--pct-light)), transparent),
+                    repeating-conic-gradient(from 1deg at var(--pct-source),
+                        transparent 0deg 5deg, rgb(255 247 193 / calc(.8 * var(--pct-light))) 5.7deg,
+                        transparent 6deg 12deg, rgb(163 248 255 / calc(.48 * var(--pct-light))) 13deg, transparent 14.5deg 20deg),
+                    repeating-radial-gradient(var(--pct-field),
+                        #00ffbd99 var(--pct-wave),
+                        #00ceffa8 calc(var(--pct-wave) + 12%),
+                        #3056fff2 calc(var(--pct-wave) + 26%),
+                        #933affeb calc(var(--pct-wave) + 40%),
+                        #ff249ec6 calc(var(--pct-wave) + 53%),
+                        #ff505baf calc(var(--pct-wave) + 65%),
+                        #ffb9369c calc(var(--pct-wave) + 76%),
+                        #5bffac83 calc(var(--pct-wave) + 89%),
+                        #00ffbd99 calc(var(--pct-wave) + 100%));
+                animation: pctRadiate 2s linear infinite, pctImpact 3s ease-in-out infinite;
             }
 
-            /* 扫光在彩虹和文字之间，横向移动一个完整的背景周期。 */
-            @keyframes pctSheen {
-                from { background-position: 100% 50%; }
-                to   { background-position: -100% 50%; }
+            /* 评测行的上下两排灯格从数字处向外点亮，亮边走过后留下虹色余光。 */
+            @property --pct-front {
+                syntax: '<percentage>';
+                inherits: false;
+                initial-value: 0%;
+            }
+            @keyframes pctMarquee {
+                0%, 6% { --pct-front: 0%; --pct-light: 0; }
+                14%, 21% { --pct-front: 17%; --pct-light: .8; }
+                28% { --pct-front: 42%; --pct-light: 1; }
+                46% { --pct-front: 100%; --pct-light: 1; }
+                72% { --pct-front: 123%; --pct-light: .72; }
+                100% { --pct-front: 140%; --pct-light: 0; }
             }
             ${panel}:has(.pct-tier2)::before {
                 content: '';
@@ -201,20 +250,29 @@
                 z-index: -1;
                 pointer-events: none;
                 border-radius: 4px;
-                --pct-edge: linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent);
+                --pct-lit: rgb(0 0 0 / var(--pct-light));
+                --pct-edge: linear-gradient(90deg, transparent, var(--pct-lit) 9%, var(--pct-lit) 91%, transparent);
                 -webkit-mask-image: var(--pct-edge);
                 mask-image: var(--pct-edge);
+                --pct-axis: ellipse 100% 1800% at var(--pct-lamp-x, 50%) 50%;
+                --pct-gaps: repeating-linear-gradient(110deg, transparent 0 6.5px, #0b1534a8 6.5px 8px);
+                --pct-led: radial-gradient(var(--pct-axis),
+                    #ff5577 calc(var(--pct-front) - 105%), #ffce36 calc(var(--pct-front) - 89%),
+                    #39ff95 calc(var(--pct-front) - 73%), #20e8ff calc(var(--pct-front) - 61%),
+                    #7486ff calc(var(--pct-front) - 45%), #ff45ea calc(var(--pct-front) - 32%),
+                    #ff485f calc(var(--pct-front) - 21%), #ffca49 calc(var(--pct-front) - 12%),
+                    #fffde4 calc(var(--pct-front) - 5%), transparent var(--pct-front));
                 background:
-                    radial-gradient(ellipse 20% 2px at 47% 0%, #a1ffffbd, transparent),
-                    radial-gradient(ellipse 20% 3px at 45% 100%, #e9fffccc, transparent),
-                    linear-gradient(110deg, transparent 25%, #0598f533 37%, #23ffd54d 44%,
-                        #ccffff69 47%, #dcf5ff22 50%, #9b61ff5c 56%, transparent 66%),
-                    linear-gradient(#b6eeff33, #121c446e 7%, #0918397a 88%, #bbd7ff33);
-                background-size: 200% 100%;
-                animation: pctSheen 3s linear infinite;
-            }
-            .user_reviews_summary_row:has(.pct-tier2)::before {
-                opacity: .75;
+                    var(--pct-gaps) top, var(--pct-gaps) bottom,
+                    var(--pct-led) top, var(--pct-led) bottom,
+                    radial-gradient(var(--pct-axis), transparent calc(var(--pct-front) - 36%),
+                        #995cff5c calc(var(--pct-front) - 21%), #ff62584a calc(var(--pct-front) - 14%),
+                        #ffed9552 calc(var(--pct-front) - 6%), transparent var(--pct-front)),
+                    linear-gradient(#12103936, #0b143bb3 45%, #11173385);
+                background-repeat: no-repeat;
+                --pct-rail: 100% var(--pct-led-height, 2px);
+                background-size: var(--pct-rail), var(--pct-rail), var(--pct-rail), var(--pct-rail), cover, cover;
+                animation: pctMarquee 3s linear infinite;
             }
 
             /* 波峰经过时，标题、日期和评测数仍与背景保持对比 */
@@ -313,9 +371,9 @@
     }
 
     // 搜索页包含日期和评测图标，卡片包含换行的评语，商品页本身就是一行评测。
-    function reviewRowInset(item, box, badge) {
+    function reviewRowBounds(item, box, badge) {
         const row = badge.closest('.search_reviewscore, a.ReviewScore');
-        if (!row) return '0px';
+        if (!row) return [0, 0, 0, 0];
         const rect = row.getBoundingClientRect();
         const date = item.querySelector('.search_released')?.getBoundingClientRect();
         const left = date?.width ? Math.min(date.left, rect.left) : rect.left;
@@ -325,7 +383,7 @@
             box.right - rect.right - 20,
             box.bottom - rect.bottom - 2,
             left - box.left - 20
-        ].map(n => Math.max(0, n) + 'px').join(' ');
+        ].map(n => Math.max(0, n));
     }
 
     // 同时跟踪信息区和数字的尺寸。用相对坐标定位光源，滚动时无需逐帧测量。
@@ -340,12 +398,21 @@
             if (!box.width || !box.height || !digit.width) continue;
             const x = (digit.left + digit.width / 2 - box.left) / box.width;
             const y = (digit.top + digit.height / 2 - box.top) / box.height;
-            const inset = badge.classList.contains('pct-tier2') ? reviewRowInset(item, box, badge) : '';
-            positions.push([item, `${x * 100}% ${y * 100}%`, inset]);
+            const position = { item, origin: `${x * 100}% ${y * 100}%` };
+            if (badge.classList.contains('pct-tier2')) {
+                const bounds = reviewRowBounds(item, box, badge);
+                const [, right, , left] = bounds;
+                const width = box.width - left - right;
+                // 灯格和整张卡片的坐标系不同，但都从好评率数字中央开始。
+                position.inset = bounds.map(n => n + 'px').join(' ');
+                if (width > 0) position.lampX = `${(x * box.width - left) / width * 100}%`;
+            }
+            positions.push(position);
         }
-        for (const [item, origin, inset] of positions) {
+        for (const { item, origin, inset, lampX } of positions) {
             item.style.setProperty('--pct-origin', origin);
-            item.style.setProperty('--pct-row-inset', inset);
+            item.style.setProperty('--pct-row-inset', inset || '');
+            item.style.setProperty('--pct-lamp-x', lampX || '');
         }
     });
 
