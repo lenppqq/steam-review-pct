@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9.5
-// @description  显示 Steam 好评率。90% 起显示青绿色波纹。95% 起，评分先亮起金光，虹色灯带随即向评测行两侧展开。动效位于文字下方，保留封面原色。
+// @version      1.9.6
+// @description  显示 Steam 好评率。90% 起显示青绿色波纹。95% 起，虹色灯带从评分向评测行两侧连续流动。动效位于文字下方，保留封面原色。
 // @author       Gemini
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
@@ -96,10 +96,8 @@
 
             /* 底色横移一整张渐变图，首尾相接，数字保持稳定。 */
             @keyframes pctLamp {
-                0%, 6% { background-position: 0% 50%; }
-                14%, 23% { background-position: 50% 50%; }
-                31%, 60% { background-position: 100% 50%; }
-                90%, 100% { background-position: 150% 50%; }
+                from { background-position: 50% 50%; }
+                to   { background-position: 200% 50%; }
             }
             .pct-tier2 {
                 font-variant-numeric: tabular-nums;
@@ -113,7 +111,7 @@
                         #ffb3ee 73%, #bbd5ff 84%, #a0ffef 95%) padding-box,
                     linear-gradient(135deg, #ffe3a7, #fff 22%, #de9243 46%, #ffffe6 74%, #ffc162) border-box;
                 background-size: 300% 100%, 100% 100%;
-                animation: pctLamp 3s ease-in-out infinite;
+                animation: pctLamp 3s linear infinite;
             }
 
             /* 窄屏搜索结果的评测列默认只有 24px，给百分比和平台图标留出间距 */
@@ -186,17 +184,17 @@
                     #00f97669 calc(var(--pct-wave) + 100%));
                 animation: pctRadiate 4s linear infinite;
             }
-            /* 暖光聚到评分旁，短暂停顿后亮起放射线，随后渐隐。 */
+            /* 金色经过数字中央时放射光最亮，余光直接过渡到下一轮。 */
             @property --pct-light {
                 syntax: '<number>';
                 inherits: false;
                 initial-value: 0;
             }
             @keyframes pctImpact {
-                0%, 6%, 68%, 100% { --pct-light: 0; }
-                14%, 21% { --pct-light: .45; }
-                26% { --pct-light: 1; }
-                40% { --pct-light: .35; }
+                0%, 100% { --pct-light: 1; }
+                18% { --pct-light: .36; }
+                60% { --pct-light: .08; }
+                88% { --pct-light: .33; }
             }
             ${panel}:has(.pct-tier2)::after {
                 z-index: -2;
@@ -226,23 +224,10 @@
                         #ffb9369c calc(var(--pct-wave) + 76%),
                         #5bffac83 calc(var(--pct-wave) + 89%),
                         #00ffbd99 calc(var(--pct-wave) + 100%));
-                animation: pctRadiate 2s linear infinite, pctImpact 3s ease-in-out infinite;
+                animation: pctRadiate 2s linear infinite, pctImpact 3s linear infinite;
             }
 
-            /* 评测行的上下两排灯格从数字处向外点亮，亮边走过后留下虹色余光。 */
-            @property --pct-front {
-                syntax: '<percentage>';
-                inherits: false;
-                initial-value: 0%;
-            }
-            @keyframes pctMarquee {
-                0%, 6% { --pct-front: 0%; --pct-light: 0; }
-                14%, 21% { --pct-front: 17%; --pct-light: .8; }
-                28% { --pct-front: 42%; --pct-light: 1; }
-                46% { --pct-front: 100%; --pct-light: 1; }
-                72% { --pct-front: 123%; --pct-light: .72; }
-                100% { --pct-front: 140%; --pct-light: 0; }
-            }
+            /* 灯格和文字背后的扫光共用一个连续波形，整条灯带始终亮着。 */
             ${panel}:has(.pct-tier2)::before {
                 content: '';
                 position: absolute;
@@ -250,29 +235,29 @@
                 z-index: -1;
                 pointer-events: none;
                 border-radius: 4px;
-                --pct-lit: rgb(0 0 0 / var(--pct-light));
-                --pct-edge: linear-gradient(90deg, transparent, var(--pct-lit) 9%, var(--pct-lit) 91%, transparent);
+                --pct-edge: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent);
                 -webkit-mask-image: var(--pct-edge);
                 mask-image: var(--pct-edge);
                 --pct-axis: ellipse 100% 1800% at var(--pct-lamp-x, 50%) 50%;
                 --pct-gaps: repeating-linear-gradient(110deg, transparent 0 6.5px, #0b1534a8 6.5px 8px);
-                --pct-led: radial-gradient(var(--pct-axis),
-                    #ff5577 calc(var(--pct-front) - 105%), #ffce36 calc(var(--pct-front) - 89%),
-                    #39ff95 calc(var(--pct-front) - 73%), #20e8ff calc(var(--pct-front) - 61%),
-                    #7486ff calc(var(--pct-front) - 45%), #ff45ea calc(var(--pct-front) - 32%),
-                    #ff485f calc(var(--pct-front) - 21%), #ffca49 calc(var(--pct-front) - 12%),
-                    #fffde4 calc(var(--pct-front) - 5%), transparent var(--pct-front));
+                --pct-led: repeating-radial-gradient(var(--pct-axis),
+                    #fffde4 var(--pct-wave), #ffce36 calc(var(--pct-wave) + 12%),
+                    #39ff95 calc(var(--pct-wave) + 30%), #20e8ff calc(var(--pct-wave) + 44%),
+                    #7486ff calc(var(--pct-wave) + 60%), #ff45ea calc(var(--pct-wave) + 73%),
+                    #ff485f calc(var(--pct-wave) + 84%), #ffca49 calc(var(--pct-wave) + 93%),
+                    #fffde4 calc(var(--pct-wave) + 100%));
                 background:
                     var(--pct-gaps) top, var(--pct-gaps) bottom,
                     var(--pct-led) top, var(--pct-led) bottom,
-                    radial-gradient(var(--pct-axis), transparent calc(var(--pct-front) - 36%),
-                        #995cff5c calc(var(--pct-front) - 21%), #ff62584a calc(var(--pct-front) - 14%),
-                        #ffed9552 calc(var(--pct-front) - 6%), transparent var(--pct-front)),
+                    repeating-radial-gradient(var(--pct-axis),
+                        #ffed9552 var(--pct-wave), transparent calc(var(--pct-wave) + 7%),
+                        transparent calc(var(--pct-wave) + 70%), #995cff5c calc(var(--pct-wave) + 84%),
+                        #ff62584a calc(var(--pct-wave) + 91%), #ffed9552 calc(var(--pct-wave) + 100%)),
                     linear-gradient(#12103936, #0b143bb3 45%, #11173385);
                 background-repeat: no-repeat;
                 --pct-rail: 100% var(--pct-led-height, 2px);
                 background-size: var(--pct-rail), var(--pct-rail), var(--pct-rail), var(--pct-rail), cover, cover;
-                animation: pctMarquee 3s linear infinite;
+                animation: pctRadiate 3s linear infinite;
             }
 
             /* 波峰经过时，标题、日期和评测数仍与背景保持对比 */
