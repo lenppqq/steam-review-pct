@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         Steam 显示好评率 (搜索页+标签页+商品页, 浅色渐变+高分特效)
 // @namespace    http://tampermonkey.net/
-// @version      1.9.6
-// @description  显示 Steam 好评率。90% 起显示青绿色波纹。95% 起，虹色灯带从评分向评测行两侧连续流动。动效位于文字下方，保留封面原色。
+// @version      1.10.0
+// @description  在 Steam 首页封面、搜索结果、标签、分类和商品页显示好评率。90% 起显示青绿色波纹，95% 起显示连续流动的虹色灯带。
 // @author       Gemini
+// @match        https://store.steampowered.com/
+// @match        https://store.steampowered.com/?*
 // @match        https://store.steampowered.com/search*
 // @match        https://store.steampowered.com/app/*
 // @match        https://store.steampowered.com/tags/*
@@ -19,9 +21,11 @@
 
     // 搜索页为 100% 标记和评价图标留出空间
     const PARENT_WIDTH = '70px';
+    const isHome = location.pathname === '/';
 
-    // 在信息区内绘制，封面是它的兄弟元素。卡片用评测链接定位信息区，避开 Steam 的动态类名。
+    // 首页在封面角标内绘制，其他页面在信息区内绘制。用评测链接定位 React 卡片，避开动态类名。
     const INFO_SELECTOR = [
+        '.pct-home-rating',
         '.search_result_row .responsive_search_name_combined',
         '.user_reviews_summary_row',
         ':is(.LibraryAssetExpandedDisplay, .StoreSaleWidgetOuterContainer) div:has(> div > a.ReviewScore)'
@@ -152,9 +156,64 @@
             }
 
             /* 负层级在面板背景之上、所有文字和图片之下。渐变随距离衰减。 */
-            ${panel}:has(.pct-fx) {
+            ${panel}:has(.pct-fx):not(.pct-home-rating) {
                 position: relative;
                 isolation: isolate;
+            }
+            /* 首页只在角标内绘制，鼠标事件穿透到原有的封面、菜单和视频。 */
+            .pct-home-anchor { position: relative; }
+            .pct-home-rating {
+                position: absolute;
+                inset-inline-start: 5px;
+                /* Steam 悬停时将图片放大 5%，给下方价格栏预留半个放大量。 */
+                bottom: max(5px, 2.5%);
+                z-index: 4;
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                box-sizing: border-box;
+                max-width: calc(100% - 10px);
+                padding: 4px 6px;
+                border-radius: 5px;
+                isolation: isolate;
+                overflow: hidden;
+                pointer-events: none;
+                user-select: none;
+                background: rgb(8 17 30 / 91%);
+                box-shadow: 0 1px 4px #0007, inset 0 0 0 1px #d9efff30;
+                color: #f2faff;
+                font: 600 11px/16px "Motiva Sans", sans-serif;
+                text-shadow: 0 0 2px #051324, 0 1px 2px #000;
+                white-space: nowrap;
+            }
+            .pct-home-rating > .pct-home-label {
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .pct-home-label:empty { display: none; }
+            .hero_capsule > .pct-home-rating,
+            [data-featuretarget="discovery-queue-home"] .pct-home-rating {
+                top: 8px;
+                bottom: auto;
+                inset-inline-start: 8px;
+            }
+            .hero_capsule.ds_flagged > .pct-home-rating { top: 30px; }
+            .tab_item_header > .pct-home-rating {
+                --pct-led-height: 1px;
+                padding: 2px 4px;
+                bottom: 3px;
+                inset-inline-start: 3px;
+            }
+            @media (max-width: 600px) {
+                /* 小屏竖图上方常有游戏标志。悬停展开详情时，给下半部的文字和按钮让位。 */
+                .hero_capsule:not(:hover, .gpfocus) > .pct-home-rating {
+                    top: auto;
+                    bottom: 32px;
+                }
+                .sale_capsule:not(.ds_flagged) > .capsule_image_ctn > .pct-home-rating {
+                    top: 5px;
+                    bottom: auto;
+                }
             }
             .responsive_search_name_combined { --pct-height: 135%; }
             .user_reviews_summary_row {
@@ -464,7 +523,7 @@
         });
     }
 
-    // ---------- 标签/分类页（React 渲染）：页面上只有「特别好评」文字，没有百分比，需要查接口 ----------
+    // ---------- 首页、标签页和分类页共用 Steam 的批量评测接口 ----------
     const reviewCache = new Map();   // appid -> reviews 对象（没有数据时为 null）
     const pendingIds = new Set();
     let fetchTimer = null;
@@ -482,16 +541,13 @@
     function queueFetch(appid) {
         if (reviewCache.has(appid) || pendingIds.has(appid)) return;
         pendingIds.add(appid);
-        clearTimeout(fetchTimer);
-        fetchTimer = setTimeout(flushFetch, 200);
+        if (fetchTimer === null) fetchTimer = setTimeout(flushFetch, 200);
     }
 
     async function flushFetch() {
-        const ids = [...pendingIds];
-        pendingIds.clear();
-
-        for (let i = 0; i < ids.length; i += 50) {
-            const batch = ids.slice(i, i + 50);
+        // 直到请求结束才移出队列，避免轮播切换或滚动时重复请求同一个游戏。
+        while (pendingIds.size) {
+            const batch = [...pendingIds].slice(0, 50);
             const input = {
                 ids: batch.map(appid => ({ appid })),
                 context: getStoreContext(),
@@ -507,11 +563,134 @@
                 console.warn('[好评率] 获取评测数据失败', e);
             }
             // 接口没返回的也记一下，免得反复请求
-            batch.forEach(id => { if (!reviewCache.has(id)) reviewCache.set(id, null); });
+            batch.forEach(id => {
+                pendingIds.delete(id);
+                if (!reviewCache.has(id)) reviewCache.set(id, null);
+            });
+            if (isHome) visibleCovers.forEach(renderCover);
         }
-        handleHubPage();
+        fetchTimer = null;
+        if (!isHome) handleHubPage();
     }
 
+    // ---------- 首页：只定位游戏图片所在的容器，不匹配推荐按钮和发行商头像 ----------
+    const visibleCovers = new Set();
+    const queueImage = 'img[src*="/apps/"][src*="library_capsule"]';
+    const coverSelector = [
+        '.hero_capsule',
+        'a:is(.sale_capsule, .tab_row_item) > .capsule_image_ctn',
+        'a:is(.store_main_capsule, .store_capsule) > .capsule',
+        `[data-featuretarget="discovery-queue-home"] div:has(> div > ${queueImage})`
+    ].join(', ');
+
+    function coverAppId(cover) {
+        // 探索队列的图片没有商店链接，封面资源路径里带有游戏 ID。
+        if (cover.closest('[data-featuretarget="discovery-queue-home"]')) {
+            return Number(cover.querySelector(queueImage)?.src.match(/\/apps\/(\d+)\//)?.[1]);
+        }
+        const hero = cover.matches('.hero_capsule');
+        const card = hero ? cover : cover.parentElement;
+        const link = hero ? card.querySelector('.hero_click_overlay') : card;
+        const path = link?.pathname || '';
+        if (card.matches('[data-ds-bundleid], [data-ds-packageid]') || /^\/(bundle|sub)\//.test(path)) return;
+        // 试玩版可能链接到本体，优先用封面自身的单个 appid。
+        const id = card.dataset.dsAppid || path.match(/^\/app\/(\d+)(?:\/|$)/)?.[1];
+        if (/^\d+$/.test(id)) return Number(id);
+    }
+
+    function homeReview(cover, appid) {
+        const stat = cover.querySelector('.hero_stat[data-tooltip-html]');
+        const pct = stat?.dataset.tooltipHtml.match(/(\d{1,3})\s*[%％]/);
+        if (pct) return { value: Number(pct[1]), label: stat.querySelector('.game_review_summary')?.textContent };
+
+        // 沿用首页的评测语言偏好。原生数据和 Web API 的字段名不同。
+        const prefs = window.GDynamicStore?.s_preferences;
+        const allLanguages = !prefs || Number(prefs.review_score_preference) === 1;
+        const app = window.GStoreItemData?.rgAppData?.[appid];
+        const local = (!allLanguages && app?.review_summary_filtered) || app?.review_summary || app?.review_summary_filtered;
+        if (local) {
+            const score = local.sReviewScoreTooltip?.match(/(\d{1,3})\s*[%％]/);
+            if (score) return { value: Number(score[1]), label: local.reviewSummaryDesc };
+            if (!local.cReviews || !local.reviewScore) return;
+        }
+        if (!reviewCache.has(appid)) {
+            queueFetch(appid);
+            return;
+        }
+        const reviews = reviewCache.get(appid);
+        const language = reviews?.summary_language_specific;
+        const summary = !allLanguages && language?.review_count && language.review_score !== 0
+            ? language : reviews?.summary_filtered;
+        if (summary?.review_count && summary.review_score !== 0 && summary.percent_positive != null) {
+            return { value: summary.percent_positive, label: summary.review_score_label };
+        }
+    }
+
+    function renderCover(cover) {
+        if (!cover.isConnected) return;
+        const appid = coverAppId(cover);
+        const existing = cover.querySelector(':scope > .pct-home-rating');
+        const review = appid && homeReview(cover, appid);
+        const label = review?.label?.trim() || '';
+        if (existing && review && Number(existing.dataset.appid) === appid &&
+            existing.firstElementChild?.textContent === review.value + '%' &&
+            existing.lastElementChild?.textContent === label) return;
+        existing?.remove();
+        if (!review || !Number.isInteger(review.value) || review.value < 0 || review.value > 100) return;
+
+        const rating = document.createElement('span');
+        rating.className = 'pct-home-rating';
+        rating.dataset.appid = appid;
+        const badge = createPctSpan(review.value, '0');
+        const description = document.createElement('span');
+        description.className = 'pct-home-label';
+        description.textContent = label;
+        rating.append(badge, description);
+        if (getComputedStyle(cover).position === 'static') cover.classList.add('pct-home-anchor');
+        cover.appendChild(rating);
+        trackGlow(badge);
+    }
+
+    function watchHome() {
+        // 首页包含大量隐藏的轮播页和标签页，只给视口附近的封面请求数据、运行动画。
+        const visibility = new IntersectionObserver(entries => {
+            for (const { target, isIntersecting } of entries) {
+                if (isIntersecting) {
+                    visibleCovers.add(target);
+                    renderCover(target);
+                } else {
+                    visibleCovers.delete(target);
+                    target.querySelector(':scope > .pct-home-rating')?.remove();
+                }
+            }
+        }, { rootMargin: '250px 0px' });
+        let timer;
+        function scan() {
+            timer = null;
+            document.querySelectorAll(coverSelector).forEach(cover => visibility.observe(cover));
+            for (const cover of visibleCovers) {
+                if (cover.isConnected && cover.matches(coverSelector)) {
+                    renderCover(cover);
+                } else {
+                    visibility.unobserve(cover);
+                    visibleCovers.delete(cover);
+                    cover.querySelector(':scope > .pct-home-rating')?.remove();
+                }
+            }
+        }
+        scan();
+        new MutationObserver(records => {
+            // 忽略脚本自己添加和移除角标的变化，避免滚动时额外重扫整页。
+            if (timer || records.every(r => r.type === 'childList' &&
+                [...r.addedNodes, ...r.removedNodes].every(n => n.classList?.contains('pct-home-rating')))) return;
+            timer = setTimeout(scan, 100);
+        }).observe(document.body, {
+            childList: true, subtree: true,
+            attributeFilter: ['href', 'src', 'data-ds-appid', 'data-ds-bundleid', 'data-ds-packageid', 'data-tooltip-html']
+        });
+    }
+
+    // ---------- 标签/分类页（React 渲染） ----------
     function handleHubPage() {
         document.querySelectorAll('a.ReviewScore').forEach(a => {
             const m = a.href.match(/\/app\/(\d+)/);
@@ -555,6 +734,10 @@
     }
 
     injectStyles();
+    if (isHome) {
+        watchHome();
+        return;
+    }
     run();
 
     // 防抖，避免 React 页面频繁变动时重复跑
